@@ -37,10 +37,13 @@ class MelodyBudsTest {
     private class FakeBuds4(
         private val bitmap: String = "00 FF 77 5A EA 67 0E 20 07",
         private val product: String = "00 14 54 06",
+        private val requiresRegister: Boolean = false,
     ) : Connection {
         private val out = LinkedBlockingQueue<ByteArray>()
         private val reader = MelodyFrame.Reader()
         @Volatile private var closed = false
+        @Volatile private var registered = !requiresRegister
+        val raw = mutableListOf<ByteArray>()
         var noise = 0x0020
         val switches = linkedMapOf(5 to 0, 4 to 0, 0x0B to 1, 0x11 to 1, 0x18 to 1, 6 to 0, 0x1B to 0, 0x1D to 1)
         var taps = "00 12 01 01 01 01 01 01 02 01 01 01 03 00 01 01 04 08 01 01 06 00 01 01 05 07 02 01 01 00 02 01 02 01 02 01 03 00 " +
@@ -63,9 +66,16 @@ class MelodyBudsTest {
         private fun hex(s: String) = s.split(" ").filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
 
         override fun write(bytes: ByteArray) {
+            synchronized(raw) { raw += bytes.copyOf() }
             for (m in reader.feed(bytes)) {
+                // Earbuds that want OPOv1's registration stay silent at everything but HELLO until it arrives.
+                if (requiresRegister && !registered && m.command != 0x8500 && m.command != 0x0100) continue
                 synchronized(written) { written += m }
                 val answer = when (m.command) {
+                    0x8500 -> {
+                        registered = true
+                        hex("00")
+                    }
                     0x0100 -> hex(bitmap)
                     0x0103 -> hex(product)
                     0x0105 -> hex("00 04") + "1,2,138,2,2,138,3,1,01,3,2,105".encodeToByteArray()
@@ -117,9 +127,12 @@ class MelodyBudsTest {
         }
     }
 
-    private fun <T> withBuds(fake: FakeBuds4, name: String = "OnePlus Buds 4", block: suspend (MelodyBuds) -> T): T = runBlocking {
+    private fun <T> withBuds(fake: FakeBuds4, name: String = "OnePlus Buds 4", bleSignIn: Boolean = false, block: suspend (MelodyBuds) -> T): T = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val buds = MelodyBuds(name, scope, listOf({ fake }))
+        val buds = MelodyBuds(
+            name, scope, listOf({ fake }),
+            bleSignIn = bleSignIn, bleGreetWait = 40, bleRegisterWait = 40,
+        )
         buds.start()
         try {
             block(buds)
@@ -287,6 +300,24 @@ class MelodyBudsTest {
             val curve = Melody.customEqs(byteArrayOf(1) + saved.payload, 0)!!.single()
             assertEquals(4, curve.id)
             assertEquals(listOf(1, 2, 4, 5, 6, 6), curve.gains)
+        }
+    }
+
+    @Test
+    fun bleSignsInWithHelloAndRegisterBeforeCommands() {
+        // The 08A4 control service ignores everything, even the handshake, until HELLO and REGISTER have gone out.
+        val fake = FakeBuds4(requiresRegister = true)
+        withBuds(fake, bleSignIn = true) { buds ->
+            val state = buds.until { it.isReady && it.controls != null }
+            assertEquals("OnePlus Buds 4", state.model)
+            assertEquals(Battery(90), state.left)
+            assertEquals(ListeningMode.NoiseCancelling, state.sound!!.mode)
+            val first = synchronized(fake.raw) { fake.raw.take(2) }
+            assertEquals(Melody.HELLO_FRAME.toList(), first[0].toList())
+            assertEquals(Melody.REGISTER_FRAME.toList(), first[1].toList())
+            // The HELLO answer carried the command list, so the usual handshake was not asked again.
+            val hellos = synchronized(fake.written) { fake.written.filter { it.command == Melody.HANDSHAKE } }
+            assertEquals(1, hellos.size)
         }
     }
 

@@ -62,6 +62,10 @@ class MelodyBuds(
     private val opens: List<suspend () -> Connection>,
     private val log: (String) -> Unit = {},
     private val now: () -> Long = { kotlin.time.Clock.System.now().epochSeconds },
+    /** On Bluetooth LE (the iPhone) sign in with OPOv1's HELLO and REGISTER before any command. */
+    private val bleSignIn: Boolean = false,
+    private val bleGreetWait: Long = 2_000L,
+    private val bleRegisterWait: Long = 1_500L,
 ) : Buds {
     private val flow = MutableStateFlow(BudsState(name, "", Link.Connecting))
     override val state: StateFlow<BudsState> = flow
@@ -138,7 +142,14 @@ class MelodyBuds(
             }
             connection = tried
             val job = listen(tried)
-            val hello = request(Melody.HANDSHAKE, timeout = 2_500)?.let { Melody.Accepts.of(it.payload) }
+            val hello = if (bleSignIn) {
+                signIn(tried) ?: run {
+                    log("OPOv1 sign-in gave no command list; asking the usual handshake")
+                    request(Melody.HANDSHAKE, timeout = 2_500)?.let { Melody.Accepts.of(it.payload) }
+                }
+            } else {
+                request(Melody.HANDSHAKE, timeout = 2_500)?.let { Melody.Accepts.of(it.payload) }
+            }
             if (hello != null) {
                 accepts = hello
                 link = tried
@@ -226,6 +237,37 @@ class MelodyBuds(
         val answer = CompletableDeferred<MelodyMessage>()
         waiting[command or 0x8000] = answer
         if (!runCatching { send(command, payload) }.isSuccess) {
+            waiting.remove(command or 0x8000)
+            return null
+        }
+        withTimeoutOrNull(timeout) { answer.await() }.also { waiting.remove(command or 0x8000) }
+    }
+
+    /**
+     * OPOv1's Bluetooth LE sign-in: HELLO, a pause, REGISTER, then a pause before the first command. Its answer to
+     * HELLO carries the command list like the usual handshake; null when it doesn't (the caller then asks normally).
+     */
+    private suspend fun signIn(link: Connection): Melody.Accepts? {
+        log("-> OPOv1 HELLO")
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        val hello = requestRaw(link, Melody.HANDSHAKE, Melody.HELLO_FRAME, bleGreetWait)
+        val left = bleGreetWait - started.elapsedNow().inWholeMilliseconds
+        if (left > 0) delay(left)
+        log("OPOv1 HELLO answer: ${hello ?: "none"}")
+        log("-> OPOv1 REGISTER")
+        runCatching { write(link, Melody.REGISTER_FRAME) }.onFailure { exception ->
+            throw LinkException(exception.message ?: "The earbuds stopped listening")
+        }
+        delay(bleRegisterWait)
+        // A bare 00 is only an acknowledgement, not the command list the handshake answer carries.
+        return hello?.payload?.takeIf { it.size >= 3 }?.let { Melody.Accepts.of(it) }
+    }
+
+    /** Writes a pre-built frame and waits for its answer, without touching the protocol number counter. */
+    private suspend fun requestRaw(link: Connection, command: Int, frame: ByteArray, timeout: Long): MelodyMessage? = sending.withLock {
+        val answer = CompletableDeferred<MelodyMessage>()
+        waiting[command or 0x8000] = answer
+        if (!runCatching { write(link, frame) }.isSuccess) {
             waiting.remove(command or 0x8000)
             return null
         }

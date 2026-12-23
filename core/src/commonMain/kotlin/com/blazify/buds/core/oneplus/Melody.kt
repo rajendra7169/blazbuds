@@ -16,6 +16,17 @@ object Melody {
     const val SERIAL = "00001101-0000-1000-8000-00805f9b34fb"
 
     const val HANDSHAKE = 0x0100
+
+    /**
+     * OPOv1's Bluetooth LE sign-in, sent before the usual commands on the `08A4` control service: a HELLO
+     * (the 0x0100 handshake plus a trailing 0x12) and REGISTER with the vendor token. Earbuds on that service
+     * ignore commands, or drop the link, until both have gone out with a pause between them.
+     */
+    val HELLO_FRAME: ByteArray = byteArrayOf(0xAA.toByte(), 0x07, 0x00, 0x00, 0x00, 0x01, 0x23, 0x00, 0x00, 0x12)
+    val REGISTER_FRAME: ByteArray = byteArrayOf(
+        0xAA.toByte(), 0x0C, 0x00, 0x00, 0x00, 0x85.toByte(), 0x41, 0x05, 0x00, 0x00,
+        0xB5.toByte(), 0x50, 0xA0.toByte(), 0x69,
+    )
     const val PRODUCT = 0x0103
     const val FIRMWARE = 0x0105
     const val BATTERY = 0x0106

@@ -17,6 +17,11 @@ kotlin {
 
     // The iPhone app links this as a framework.
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.all {
+            // Kotlin/Native 2.4.21's release devirtualisation can replace a coroutine call on Job with
+            // ThrowInvalidReceiverTypeException, dropping the link just as it connects.
+            freeCompilerArgs += listOf("-Xdisable-phases=Devirtualization")
+        }
         target.binaries.framework {
             baseName = "BudsCore"
             isStatic = true

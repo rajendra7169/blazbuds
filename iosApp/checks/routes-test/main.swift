@@ -15,3 +15,18 @@ check(Routes.match(name: "Living Room", services: [CBUUID(string: "FE2C")]) == "
 check(Routes.match(name: "Nest Hub", services: []) == nil, "Nest Hub ignored")
 let c = CBCharacteristic(); c.uuid = CBUUID(string: "7777")
 check(Routes.isPart(c, "7777"), "7777 part")
+
+// OnePlus, OPPO and realme over Bluetooth LE carry their messages on 08A4.
+check(Routes.route(of: CBUUID(string: "08A4")) == "melody", "08A4 melody")
+check(Routes.route(of: CBUUID(string: "000008A4-0000-1000-8000-00805F9B34FB")) == "melody", "000008a4 melody")
+check(Routes.route(of: CBUUID(string: "A408")) == "melody", "A408 melody reversed")
+check(Routes.watched.contains { Routes.full($0) == "000008A4" + Routes.base }, "08A4 watched")
+check(Routes.match(name: "realme Buds T310", services: [CBUUID(string: "08A4"), CBUUID(string: "FE2C")]) == "melody", "T310 matched as melody")
+let control = CBService(); control.uuid = CBUUID(string: "000008A4-0000-1000-8000-00805F9B34FB")
+let pairing = CBService(); pairing.uuid = CBUUID(string: "FE2C")
+check(Routes.pick([pairing, control])?.route == "melody", "08A4 chosen over Fast Pair")
+let write = CBCharacteristic(); write.uuid = CBUUID(string: "00000001-0000-1000-8000-00805F9B34FB"); write.properties = [.write, .writeWithoutResponse]
+let notify = CBCharacteristic(); notify.uuid = CBUUID(string: "00000002"); notify.properties = [.read, .notify]
+let extra = CBCharacteristic(); extra.uuid = CBUUID(string: "00000003"); extra.properties = [.write, .writeWithoutResponse]
+let parts = Routes.pickCharacteristics([extra, notify, write])
+check(parts?.write === write && parts?.notify === notify, "08A4 picks write 0001 and notify 0002")

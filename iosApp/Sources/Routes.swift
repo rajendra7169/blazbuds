@@ -19,7 +19,16 @@ enum Routes {
         services: (0x0000...0x03FF).map { CBUUID(string: String(format: "%04X", $0) + "F5DA" + base) }
     )
     static let nothing = Route(name: "nothing", services: [CBUUID(string: "FD90")])
-    static let melody = Route(name: "melody", services: [CBUUID(string: "079A"), CBUUID(string: "0000079A-D102-11E1-9B23-00025B00A5A5")])
+    /// OnePlus, OPPO and realme earbuds: `079A` on some, `08A4` over Bluetooth LE on others (OnePlus Buds Z2,
+    /// realme Buds Air6 and T310, which expose the same messages on write `00000001` and notify `00000002`).
+    static let melody = Route(
+        name: "melody",
+        services: [
+            CBUUID(string: "079A"),
+            CBUUID(string: "0000079A-D102-11E1-9B23-00025B00A5A5"),
+            CBUUID(string: "08A4"),
+        ]
+    )
     static let jieli = Route(name: "jieli", services: [CBUUID(string: "AE00")])
     static let honor = Route(name: "honor", services: [CBUUID(string: "FD9A")])
     static let sony = Route(name: "sony", services: [CBUUID(string: "5B833E20-6BC7-4802-8E9A-723CECA4BD8F")])
@@ -146,6 +155,7 @@ enum Routes {
     private static let knownPairs: [(write: String, notify: String)] = [
         ("00007777" + base, "00008888" + base),
         ("0100079A", "0200079A"),
+        ("00000001" + base, "00000002" + base),
         ("0000AE01" + base, "0000AE02" + base),
         ("5B833C60", "5B833C61"),
     ]

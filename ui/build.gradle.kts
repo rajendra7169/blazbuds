@@ -20,6 +20,11 @@ kotlin {
 
     // The iPhone app: the same screens, linked into the Xcode app as one framework.
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.all {
+            // Kotlin/Native 2.4.21's release devirtualisation can replace a coroutine call on Job with
+            // ThrowInvalidReceiverTypeException, dropping the link just as it connects.
+            freeCompilerArgs += listOf("-Xdisable-phases=Devirtualization")
+        }
         target.binaries.framework {
             baseName = "BlazbudsKit"
             isStatic = true

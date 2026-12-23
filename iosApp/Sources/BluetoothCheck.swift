@@ -36,6 +36,10 @@ final class BluetoothCheck: NSObject, CBPeripheralDelegate {
 
     /// The Soundcore "send me everything" request, which only reads.
     private static let soundcoreState = Data([0x08, 0xEE, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x00, 0x02])
+    /// OnePlus/OPPO/realme on the 08A4 service: OPOv1's HELLO, REGISTER with the vendor token, then the battery query.
+    private static let opoHello = Data([0xAA, 0x07, 0x00, 0x00, 0x00, 0x01, 0x23, 0x00, 0x00, 0x12])
+    private static let opoRegister = Data([0xAA, 0x0C, 0x00, 0x00, 0x00, 0x85, 0x41, 0x05, 0x00, 0x00, 0xB5, 0x50, 0xA0, 0x69])
+    private static let opoBattery = Data([0xAA, 0x07, 0x00, 0x00, 0x06, 0x01, 0x25, 0x00, 0x00])
 
     init(owner: Bluetooth, device: String, accessories: [String], done: @escaping (String) -> Void) {
         self.owner = owner
@@ -141,7 +145,7 @@ final class BluetoothCheck: NSObject, CBPeripheralDelegate {
             owner.central.connect(peripheral, options: nil)
         }
         // Each one gets a few seconds, a few more when it has to connect first.
-        let allowed: Double = wasConnected ? 5 : 8
+        let allowed: Double = wasConnected ? 6 : 9
         owner.queue.asyncAfter(deadline: .now() + allowed) { [self] in
             if probeNumber == number && current != nil {
                 currentLines.append("  (no more within \(Int(allowed)) s)")
@@ -211,18 +215,35 @@ final class BluetoothCheck: NSObject, CBPeripheralDelegate {
         }
         currentLines.append("  max write: \(peripheral.maximumWriteValueLength(for: .withoutResponse)) without reply, \(peripheral.maximumWriteValueLength(for: .withResponse)) with")
         let number = probeNumber
+        let parts = control.flatMap { $0.characteristics ?? [] }
+        let melody = control.first { Routes.route(of: $0.uuid) == Routes.melody.name }
+            .flatMap { Routes.pickCharacteristics($0.characteristics ?? []) }
         owner.queue.asyncAfter(deadline: .now() + 0.6) { [self] in
             guard probeNumber == number, current === peripheral else { return }
-            let parts = control.flatMap { $0.characteristics ?? [] }
             if let write = parts.first(where: { Routes.isPart($0, "7777") }) {
                 let type: CBCharacteristicWriteType = write.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
                 peripheral.writeValue(BluetoothCheck.soundcoreState, for: write, type: type)
                 currentLines.append("  sent the state request to \(Routes.full(write.uuid).prefix(8)): \(Routes.hex(BluetoothCheck.soundcoreState))")
+            } else if let pair = melody {
+                let type: CBCharacteristicWriteType = pair.write.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+                peripheral.writeValue(BluetoothCheck.opoHello, for: pair.write, type: type)
+                currentLines.append("  sent OPOv1 HELLO: \(Routes.hex(BluetoothCheck.opoHello))")
+                owner.queue.asyncAfter(deadline: .now() + 1.6) { [self] in
+                    guard probeNumber == number, current === peripheral else { return }
+                    peripheral.writeValue(BluetoothCheck.opoRegister, for: pair.write, type: type)
+                    currentLines.append("  sent OPOv1 REGISTER: \(Routes.hex(BluetoothCheck.opoRegister))")
+                    owner.queue.asyncAfter(deadline: .now() + 1.5) { [self] in
+                        guard probeNumber == number, current === peripheral else { return }
+                        peripheral.writeValue(BluetoothCheck.opoBattery, for: pair.write, type: type)
+                        currentLines.append("  sent battery query: \(Routes.hex(BluetoothCheck.opoBattery))")
+                    }
+                }
             }
         }
-        owner.queue.asyncAfter(deadline: .now() + 3) { [self] in
+        let quiet: Double = melody == nil ? 3 : 5
+        owner.queue.asyncAfter(deadline: .now() + quiet) { [self] in
             guard probeNumber == number, current === peripheral else { return }
-            if replies == 0 { currentLines.append("  no replies within 3 s") }
+            if replies == 0 { currentLines.append("  no replies within \(Int(quiet)) s") }
             endProbe()
             probeNext()
         }

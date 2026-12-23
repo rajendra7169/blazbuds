@@ -81,7 +81,9 @@ class IosPlatform(private val bridge: BluetoothBridge) : Platform {
             Family.Huawei -> com.blazify.buds.core.huawei.HuaweiBuds(device.name, scope, listOf(open), ::note).also { it.start() }
             Family.Jieli -> com.blazify.buds.core.jieli.JieliBuds(device.name, scope, open, ::note).also { it.start() }
             Family.Nothing -> com.blazify.buds.core.nothing.NothingBuds(device.name, scope, open, ::note).also { it.start() }
-            Family.Melody -> com.blazify.buds.core.oneplus.MelodyBuds(device.name, scope, listOf(open), ::note).also { it.start() }
+            Family.Melody -> com.blazify.buds.core.oneplus.MelodyBuds(
+                device.name, scope, listOf(open), ::note, bleSignIn = true,
+            ).also { it.start() }
             Family.Sony -> com.blazify.buds.core.sony.SonyBuds(
                 device.name, scope,
                 if (id.startsWith("ea:")) listOf({ link(id, SONY_V2) }, { link(id, SONY_V1) }) else listOf(open),
